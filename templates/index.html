@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Segmentação de placas solares</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap.min.css') }}">
+</head>
+<body>
+  <nav class="navbar navbar-default">
+    <div class="container">
+      <span class="navbar-brand">Segmentação de placas solares</span>
+    </div>
+  </nav>
+  <main class="container">
+    <div class="row">
+      <div class="col-md-8 col-md-offset-2">
+        <div class="page-header"><h1>Enviar GeoTIFF</h1></div>
+        {% if error %}
+        <div class="alert alert-danger" role="alert">{{ error }}</div>
+        {% endif %}
+        {% if success %}
+        <div class="alert alert-success" role="status">{{ success }}</div>
+        {% endif %}
+        <div class="panel panel-default">
+          <div class="panel-heading">Upload do raster</div>
+          <div class="panel-body">
+            <form method="post" enctype="multipart/form-data">
+              <div class="form-group">
+                <label for="file">Arquivo GeoTIFF</label>
+                <input type="file" id="file" name="file" accept=".tif,.tiff" required aria-describedby="file-help file-preview">
+                <p id="file-help" class="help-block">Até 100 MB. O arquivo deve ter CRS e transformação espacial.</p>
+                <p id="file-preview" aria-live="polite"></p>
+              </div>
+              <button type="submit" class="btn btn-primary">Enviar e validar</button>
+            </form>
+          </div>
+        </div>
+        <p class="text-muted">Os arquivos válidos ficam salvos no servidor. A segmentação será integrada em uma próxima etapa.</p>
+      </div>
+    </div>
+  </main>
+  <script>
+    const input = document.getElementById('file');
+    const preview = document.getElementById('file-preview');
+    input.addEventListener('change', () => {
+      const file = input.files[0];
+      preview.textContent = file ? `${file.name} — ${(file.size / 1000000).toLocaleString('pt-BR', { maximumFractionDigits: 2 })} MB (${file.size.toLocaleString('pt-BR')} bytes)` : '';
+      input.setCustomValidity(file && file.size > 100000000 ? 'O arquivo excede o limite de 100 MB.' : '');
+    });
+  </script>
+</body>
+</html>

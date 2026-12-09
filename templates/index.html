@@ -21,6 +21,9 @@
         {% endif %}
         {% if success %}
         <div class="alert alert-success" role="status">{{ success }}</div>
+        {% if discarded_x or discarded_y %}
+        <div class="alert alert-warning" role="status">Bordas sem análise: {{ discarded_x }} coluna(s) à direita e {{ discarded_y }} linha(s) abaixo foram descartadas.</div>
+        {% endif %}
         {% endif %}
         <div class="panel panel-default">
           <div class="panel-heading">Upload do raster</div>
@@ -29,10 +32,10 @@
               <div class="form-group">
                 <label for="file">Arquivo GeoTIFF</label>
                 <input type="file" id="file" name="file" accept=".tif,.tiff" required aria-describedby="file-help file-preview">
-                <p id="file-help" class="help-block">Até 100 MB. O arquivo deve ter CRS e transformação espacial.</p>
+                <p id="file-help" class="help-block">Até 100 MB, com CRS e transformação espacial, orientação norte e sem rotação. Mínimo de 512 × 512 pixels. Bordas incompletas serão descartadas.</p>
                 <p id="file-preview" aria-live="polite"></p>
               </div>
-              <button type="submit" class="btn btn-primary">Enviar e validar</button>
+              <button type="submit" class="btn btn-primary">Enviar e recortar</button>
             </form>
           </div>
         </div>

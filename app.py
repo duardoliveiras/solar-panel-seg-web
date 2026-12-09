@@ -8,6 +8,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 
 
 gdal.UseExceptions()
+TILE_SIZE = 512
 app = Flask(__name__)
 app.config.update(
     MAX_UPLOAD_BYTES=100_000_000,
@@ -15,6 +16,29 @@ app.config.update(
     MAX_CONTENT_LENGTH=100_000_000 + 64 * 1024,
     UPLOAD_ROOT=Path(app.instance_path) / "uploads",
 )
+
+
+def tile_raster(raster, output):
+    transform = raster.GetGeoTransform()
+    if transform[2] or transform[4] or transform[1] <= 0 or transform[5] >= 0:
+        raise ValueError("A imagem deve estar orientada ao norte e sem rotação.")
+    if raster.RasterXSize < TILE_SIZE or raster.RasterYSize < TILE_SIZE:
+        raise ValueError("A imagem deve ter pelo menos 512 × 512 pixels.")
+
+    output.mkdir()
+    count = 0
+    for y in range(0, raster.RasterYSize - TILE_SIZE + 1, TILE_SIZE):
+        for x in range(0, raster.RasterXSize - TILE_SIZE + 1, TILE_SIZE):
+            with gdal.Translate(
+                str(output / f"tile_y{y:06d}_x{x:06d}.tif"),
+                raster,
+                format="GTiff",
+                creationOptions=["COMPRESS=DEFLATE"],
+                srcWin=[x, y, TILE_SIZE, TILE_SIZE],
+            ):
+                pass
+            count += 1
+    return count
 
 
 @app.route("/", methods=["GET", "POST"])
@@ -44,16 +68,22 @@ def index():
         ) as raster:
             if not raster.GetSpatialRef() or raster.GetGeoTransform(can_return_null=True) is None:
                 raise ValueError("O GeoTIFF precisa de CRS e transformação espacial.")
-            # Valida uma janela sem carregar o raster inteiro; o restante será lido no recorte.
-            for band in range(1, raster.RasterCount + 1):
-                raster.GetRasterBand(band).ReadRaster(0, 0, 1, 1)
+            count = tile_raster(raster, folder / "tiles")
+            discarded_x = raster.RasterXSize % TILE_SIZE
+            discarded_y = raster.RasterYSize % TILE_SIZE
 
         saved = True
-        return render_template("index.html", success="GeoTIFF validado e salvo com sucesso.")
+        return render_template(
+            "index.html",
+            success=f"GeoTIFF validado e salvo. {count} tile(s) de 512 × 512 gerado(s).",
+            discarded_x=discarded_x,
+            discarded_y=discarded_y,
+        )
     except ValueError as exc:
         error = str(exc)
     except RuntimeError:
-        error = "Não foi possível ler o GeoTIFF. Verifique se o arquivo é válido e não está corrompido."
+        app.logger.exception("Falha ao ler ou recortar GeoTIFF")
+        error = "Não foi possível ler ou recortar o GeoTIFF. Verifique o arquivo e o espaço em disco."
     except OSError:
         app.logger.exception("Falha ao armazenar upload")
         error = "Não foi possível salvar o arquivo. Verifique o espaço e as permissões do disco."

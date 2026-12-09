@@ -1,6 +1,6 @@
 # Segmentação de placas solares
 
-Etapa 1: upload e validação básica de GeoTIFF. Sem recorte ou inferência ainda.
+Upload, validação e recorte de GeoTIFF em tiles de 512 × 512. Sem inferência ainda.
 
 ## Executar (Ubuntu/Debian)
 
@@ -24,8 +24,10 @@ Abra http://127.0.0.1:5000. Execução local, síncrona, sem threads, debug ou m
 ## Limites
 
 - Até 100 MB (100.000.000 bytes) por arquivo `.tif`/`.tiff`. O servidor reserva mais 64 KiB para o envelope multipart.
-- GDAL verifica formato TIFF, CRS, transformação e leitura de um pixel por banda. A validação não garante a integridade de todos os blocos; política de bandas e tipos fica para a etapa 2.
-- Válidos ficam em `instance/uploads/<uuid>/input.tif`, sem limpeza automática. Inválidos e incompletos são removidos; falhas de disco/limpeza aparecem no log.
-- Pesos, tiles, download e mapa ainda não implementados.
+- Exige TIFF com CRS e transformação espacial, orientado ao norte, sem rotação, com pelo menos 512 × 512 pixels.
+- Recorte com GDAL por janela, compressão DEFLATE, preservando CRS, transformação, bandas, ordem e tipos de pixel, sem conversão ou normalização. Compatibilidade das bandas com YOLO será definida na etapa de inferência.
+- Grade desde o pixel (0, 0), sem sobreposição. Bordas incompletas à direita e abaixo são descartadas e informadas na página. Somente a área coberta pelos tiles é lida; não há garantia de integridade das bordas descartadas.
+- Original em `instance/uploads/<uuid>/input.tif`; tiles em `tiles/tile_y<linha>_x<coluna>.tif` na mesma pasta, com deslocamentos em pixels no nome e georreferenciamento próprio. Sem limpeza automática: original e tiles ocupam disco. Execuções com erro são removidas; falhas de disco/limpeza aparecem no log.
+- Pesos, inferência, download e mapa ainda não implementados.
 
 CSS do [Bootstrap 3.4.1](https://getbootstrap.com/docs/3.4/getting-started/) incluído localmente em `static/vendor/`; sem JavaScript do Bootstrap ou dependência de CDN em execução.

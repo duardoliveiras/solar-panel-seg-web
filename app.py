@@ -1,10 +1,13 @@
 import shutil
+from functools import cache
 from pathlib import Path
 from uuid import uuid4
 
-from flask import Flask, render_template, request
+from flask import Flask, abort, render_template, request, send_file
 from osgeo import gdal
 from werkzeug.exceptions import RequestEntityTooLarge
+
+from segmentacao import exportar_geopackage
 
 
 gdal.UseExceptions()
@@ -16,6 +19,19 @@ app.config.update(
     MAX_CONTENT_LENGTH=100_000_000 + 64 * 1024,
     UPLOAD_ROOT=Path(app.instance_path) / "uploads",
 )
+
+
+@cache
+def carregar_modelo():
+    caminho = Path(app.root_path) / "models" / "best.pt"
+    if not caminho.is_file():
+        raise FileNotFoundError("Pesos ausentes. Coloque o modelo treinado em models/best.pt.")
+    from ultralytics import YOLO
+
+    modelo = YOLO(str(caminho))
+    if modelo.task != "segment":
+        raise ValueError("models/best.pt deve ser um modelo de segmentação.")
+    return modelo
 
 
 def tile_raster(raster, output):
@@ -56,7 +72,8 @@ def index():
         if Path(upload.filename).suffix.lower() not in {".tif", ".tiff"}:
             raise ValueError("Envie um GeoTIFF com extensão .tif ou .tiff.")
 
-        folder = Path(app.config["UPLOAD_ROOT"]) / uuid4().hex
+        execution_id = uuid4()
+        folder = Path(app.config["UPLOAD_ROOT"]) / execution_id.hex
         folder.mkdir(parents=True)
         path = folder / "input.tif"
         upload.save(path)
@@ -78,6 +95,7 @@ def index():
             success=f"GeoTIFF validado e salvo. {count} tile(s) de 512 × 512 gerado(s).",
             discarded_x=discarded_x,
             discarded_y=discarded_y,
+            execution_id=execution_id,
         )
     except ValueError as exc:
         error = str(exc)
@@ -96,6 +114,50 @@ def index():
                 app.logger.exception("Falha ao remover upload incompleto: %s", folder)
 
     return render_template("index.html", error=error), status
+
+
+@app.post("/exportar/<uuid:execution_id>")
+def exportar(execution_id):
+    folder = Path(app.config["UPLOAD_ROOT"]) / execution_id.hex
+    if not (folder / "tiles").is_dir():
+        abort(404, description="Execução não encontrada.")
+    output = folder / "predicoes.gpkg"
+    status = 500
+    try:
+        if not output.is_file():
+            exportar_geopackage(
+                carregar_modelo(), folder / "tiles", output,
+                conf=0.25, imgsz=TILE_SIZE, device="cpu",
+            )
+        return render_template(
+            "index.html", execution_id=execution_id, download_ready=True,
+            success="GeoPackage pronto para download.",
+        )
+    except FileNotFoundError as exc:
+        error = str(exc)
+        status = 503
+    except ImportError:
+        app.logger.exception("Dependências de inferência indisponíveis")
+        error = "Dependências do modelo indisponíveis. Instale os pacotes conforme o README e tente novamente."
+        status = 503
+    except ValueError as exc:
+        app.logger.exception("Modelo ou tiles incompatíveis")
+        error = str(exc)
+    except Exception:
+        app.logger.exception("Falha ao carregar modelo ou exportar GeoPackage")
+        error = "Não foi possível exportar. Verifique a compatibilidade de models/best.pt, os tiles e o espaço em disco."
+    return render_template("index.html", execution_id=execution_id, error=error), status
+
+
+@app.get("/download/<uuid:execution_id>")
+def download(execution_id):
+    output = Path(app.config["UPLOAD_ROOT"]) / execution_id.hex / "predicoes.gpkg"
+    if not output.is_file():
+        abort(404, description="GeoPackage ainda não disponível.")
+    return send_file(
+        output, as_attachment=True, download_name=f"predicoes-{execution_id.hex}.gpkg",
+        mimetype="application/geopackage+sqlite3",
+    )
 
 
 @app.errorhandler(413)

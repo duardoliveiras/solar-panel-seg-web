@@ -25,10 +25,25 @@
         <div class="alert alert-warning" role="status">Bordas sem análise: {{ discarded_x }} coluna(s) à direita e {{ discarded_y }} linha(s) abaixo foram descartadas.</div>
         {% endif %}
         {% endif %}
+        {% if execution_id %}
+        <div class="panel panel-default">
+          <div class="panel-heading">Tiles recortados</div>
+          <div class="panel-body">
+            {% if download_ready %}
+            <a class="btn btn-success" href="{{ url_for('download', execution_id=execution_id) }}">Baixar GeoPackage</a>
+            {% else %}
+            <form method="post" action="{{ url_for('exportar', execution_id=execution_id) }}">
+              <p>Processar os tiles desta execução em CPU. Aguarde a conclusão para baixar o resultado.</p>
+              <button type="submit" class="btn btn-success">Exportar GeoPackage</button>
+            </form>
+            {% endif %}
+          </div>
+        </div>
+        {% endif %}
         <div class="panel panel-default">
           <div class="panel-heading">Upload do raster</div>
           <div class="panel-body">
-            <form method="post" enctype="multipart/form-data">
+            <form method="post" action="{{ url_for('index') }}" enctype="multipart/form-data">
               <div class="form-group">
                 <label for="file">Arquivo GeoTIFF</label>
                 <input type="file" id="file" name="file" accept=".tif,.tiff" required aria-describedby="file-help file-preview">
@@ -39,7 +54,7 @@
             </form>
           </div>
         </div>
-        <p class="text-muted">Os arquivos válidos ficam salvos no servidor. A segmentação será integrada em uma próxima etapa.</p>
+        <p class="text-muted">O original, os tiles e o GeoPackage ficam salvos no servidor, sem limpeza automática.</p>
       </div>
     </div>
   </main>

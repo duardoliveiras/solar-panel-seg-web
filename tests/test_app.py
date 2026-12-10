@@ -1,15 +1,18 @@
 import io
+import re
 import shutil
 import struct
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+from uuid import UUID, uuid4
 
-from osgeo import gdal, osr
+from osgeo import gdal, ogr, osr
 from werkzeug.datastructures import FileStorage
 
-from app import app
+from app import app, carregar_modelo
 
 
 class UploadTests(unittest.TestCase):
@@ -22,6 +25,8 @@ class UploadTests(unittest.TestCase):
         config.start()
         self.addCleanup(config.stop)
         self.client = app.test_client()
+        carregar_modelo.cache_clear()
+        self.addCleanup(carregar_modelo.cache_clear)
 
     def raster(
         self, *, crs=True, transform=True, driver="GTiff", width=512, height=512,
@@ -48,6 +53,13 @@ class UploadTests(unittest.TestCase):
 
     def assert_no_uploads(self):
         self.assertFalse(self.uploads.exists() and any(self.uploads.iterdir()))
+
+    def upload_for_export(self, **kwargs):
+        response = self.post(self.raster(**kwargs))
+        self.assertEqual(response.status_code, 200)
+        match = re.search(rb'action="/exportar/([a-f0-9-]{36})"', response.data)
+        self.assertIsNotNone(match)
+        return UUID(match.group(1).decode())
 
     def test_page_and_local_css(self):
         page = self.client.get("/")
@@ -195,6 +207,118 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(response.status_code, 500)
         self.assertIn("Não foi possível salvar".encode(), response.data)
         self.assert_no_uploads()
+
+    def test_export_button_download_and_repeated_click(self):
+        self.assertNotIn(b"Exportar GeoPackage", self.client.get("/").data)
+        execution_id = self.upload_for_export()
+        self.assertEqual(self.client.get(f"/download/{execution_id}").status_code, 404)
+        model = Mock(task="segment")
+        model.predict.return_value = [SimpleNamespace(masks=None, boxes=None)]
+        with patch("app.carregar_modelo", return_value=model) as load:
+            for _ in range(2):
+                response = self.client.post(f"/exportar/{execution_id}")
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(b"Baixar GeoPackage", response.data)
+                self.assertIn(b'action="/"', response.data)
+            load.assert_called_once()
+        model.predict.assert_called_once()
+        with self.client.get(f"/download/{execution_id}") as response:
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.mimetype, "application/geopackage+sqlite3")
+            self.assertIn(f"attachment; filename=predicoes-{execution_id.hex}.gpkg", response.headers["Content-Disposition"])
+            downloaded = self.root / "downloaded.gpkg"
+            downloaded.write_bytes(response.data)
+        with ogr.Open(str(downloaded)) as data:
+            self.assertEqual(data.GetLayerByName("predicoes").GetFeatureCount(), 0)
+
+    def test_export_isolates_executions(self):
+        first = self.upload_for_export()
+        second = self.upload_for_export()
+        model = Mock(task="segment")
+        model.predict.return_value = [SimpleNamespace(masks=None, boxes=None)]
+        with patch("app.carregar_modelo", return_value=model):
+            self.assertEqual(self.client.post(f"/exportar/{first}").status_code, 200)
+            self.assertEqual(self.client.get(f"/download/{second}").status_code, 404)
+            self.assertFalse((self.uploads / second.hex / "predicoes.gpkg").exists())
+            self.assertEqual(self.client.post(f"/exportar/{second}").status_code, 200)
+        self.assertEqual(
+            [Path(call.args[0]).parent for call in model.predict.call_args_list],
+            [self.uploads / first.hex / "tiles", self.uploads / second.hex / "tiles"],
+        )
+
+    def test_missing_checkpoint_preserves_tiles_and_retry_button(self):
+        execution_id = self.upload_for_export()
+        with patch.object(app, "root_path", str(self.root)):
+            response = self.client.post(f"/exportar/{execution_id}")
+        self.assertEqual(response.status_code, 503)
+        self.assertIn(b"Pesos ausentes", response.data)
+        self.assertIn(b"Exportar GeoPackage", response.data)
+        self.assertIn(b'action="/"', response.data)
+        self.assertTrue((self.uploads / execution_id.hex / "input.tif").is_file())
+        self.assertEqual(len(list((self.uploads / execution_id.hex / "tiles").glob("*.tif"))), 1)
+        self.assertEqual(self.client.get(f"/download/{execution_id}").status_code, 404)
+
+    def test_missing_dependency_and_incompatible_weights(self):
+        execution_id = self.upload_for_export()
+        for failure, status, message in [
+            (ModuleNotFoundError("ultralytics"), 503, "Dependências do modelo indisponíveis"),
+            (ValueError("models/best.pt deve ser um modelo de segmentação."), 500, "modelo de segmentação"),
+        ]:
+            with self.subTest(failure=failure):
+                with patch("app.carregar_modelo", side_effect=failure), self.assertLogs(app.logger, level="ERROR"):
+                    response = self.client.post(f"/exportar/{execution_id}")
+                self.assertEqual(response.status_code, status)
+                self.assertIn(message.encode(), response.data)
+                self.assertIn(b"Exportar GeoPackage", response.data)
+                self.assertNotIn(b"Baixar GeoPackage", response.data)
+                self.assertEqual(self.client.get(f"/download/{execution_id}").status_code, 404)
+
+    def test_inference_failure_preserves_tiles_and_allows_retry(self):
+        execution_id = self.upload_for_export(width=1024)
+        folder = self.uploads / execution_id.hex
+        model = Mock(task="segment")
+        empty = SimpleNamespace(masks=None, boxes=None)
+        model.predict.side_effect = [[empty], RuntimeError("inference failed")]
+        with patch("app.carregar_modelo", return_value=model):
+            with self.assertLogs(app.logger, level="ERROR"):
+                response = self.client.post(f"/exportar/{execution_id}")
+            self.assertEqual(response.status_code, 500)
+            self.assertIn(b"Exportar GeoPackage", response.data)
+            self.assertEqual({path.name for path in folder.iterdir()}, {"input.tif", "tiles"})
+            self.assertEqual(len(list((folder / "tiles").glob("*.tif"))), 2)
+            self.assertEqual(self.client.get(f"/download/{execution_id}").status_code, 404)
+            model.predict.side_effect = None
+            model.predict.return_value = [empty]
+            self.assertEqual(self.client.post(f"/exportar/{execution_id}").status_code, 200)
+        self.assertTrue((folder / "predicoes.gpkg").is_file())
+
+    def test_invalid_execution_paths_and_incomplete_results_are_not_downloadable(self):
+        with patch("app.carregar_modelo") as load:
+            for execution_id in [str(uuid4()), "invalid", "..%2F..%2Fmodels", "best.pt"]:
+                with self.subTest(execution_id=execution_id):
+                    self.assertEqual(self.client.post(f"/exportar/{execution_id}").status_code, 404)
+                    self.assertEqual(self.client.get(f"/download/{execution_id}").status_code, 404)
+            load.assert_not_called()
+        execution_id = self.upload_for_export()
+        temporary = self.uploads / execution_id.hex / "temporary"
+        temporary.mkdir()
+        (temporary / "segmentacoes.gpkg").write_bytes(b"incomplete")
+        self.assertEqual(self.client.get(f"/download/{execution_id}").status_code, 404)
+        self.assertEqual(self.client.get(f"/exportar/{execution_id}").status_code, 405)
+
+    def test_model_loading_is_cached_and_incompatible_model_is_not_cached(self):
+        path = self.root / "models" / "best.pt"
+        path.parent.mkdir()
+        path.write_bytes(b"test checkpoint")
+        model = Mock(task="segment")
+        constructor = Mock(side_effect=[Mock(task="detect"), model])
+        with patch.object(app, "root_path", str(self.root)), patch.dict("sys.modules", {"ultralytics": SimpleNamespace(YOLO=constructor)}):
+            with self.assertRaisesRegex(ValueError, "segmentação"):
+                carregar_modelo()
+            self.assertIs(carregar_modelo(), model)
+            self.assertIs(carregar_modelo(), model)
+        self.assertEqual(constructor.call_count, 2)
+        constructor.assert_called_with(str(path))
 
 
 if __name__ == "__main__":

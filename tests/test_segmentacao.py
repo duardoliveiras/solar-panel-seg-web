@@ -54,7 +54,7 @@ class ExportTests(unittest.TestCase):
         self.assertFalse(self.output.exists())
         self.assertFalse(self.output.parent.exists() and any(self.output.parent.iterdir()))
 
-    def test_spatial_coordinates_holes_parts_fields_and_tile_offsets(self):
+    def test_spatial_coordinates_hole_removal_parts_fields_and_tile_offsets(self):
         first = self.tile()
         second = self.tile("tile_y000000_x000512.tif", transform=(1124, 2, 0, 200, 0, -3))
         mask = np.zeros((8, 8), dtype=np.uint8)
@@ -81,11 +81,11 @@ class ExportTests(unittest.TestCase):
                 geometry = feature.GetGeometryRef()
                 self.assertTrue(geometry.IsValid())
                 self.assertEqual(geometry.GetGeometryCount(), 2)
-                self.assertEqual(geometry.GetArea(), 96)
+                self.assertEqual(geometry.GetArea(), 120)
                 self.assertEqual(geometry.GetEnvelope(), (102 + offset, 116 + offset, 176, 197))
-                self.assertEqual(sorted(part.GetGeometryCount() for part in geometry), [1, 2])
+                self.assertEqual(sorted(part.GetGeometryCount() for part in geometry), [1, 1])
                 self.assertTrue(geometry.Contains(ogr.CreateGeometryFromWkt(f"POINT ({103 + offset} 195.5)")))
-                self.assertFalse(geometry.Contains(ogr.CreateGeometryFromWkt(f"POINT ({105 + offset} 192.5)")))
+                self.assertTrue(geometry.Contains(ogr.CreateGeometryFromWkt(f"POINT ({105 + offset} 192.5)")))
         for call, path in zip(self.model.predict.call_args_list, (first, second), strict=True):
             self.assertEqual(call.args, (str(path),))
             self.assertEqual(call.kwargs, dict(conf=0.25, imgsz=512, retina_masks=True, device="cpu", verbose=False))
@@ -132,10 +132,60 @@ class ExportTests(unittest.TestCase):
 
     def test_mismatched_crs(self):
         self.tile()
-        self.tile("second.tif", crs=4326)
+        self.tile("second.tif", crs=31982)
         with self.assertRaisesRegex(ValueError, "CRS diferente"):
             self.export()
         self.assert_no_output()
+
+    def test_geographic_crs_is_rejected_before_inference(self):
+        self.tile(crs=4326)
+        with self.assertRaisesRegex(ValueError, "CRS projetado"):
+            self.export()
+        self.model.predict.assert_not_called()
+        self.assert_no_output()
+
+    def test_simplification_uses_point_three_meters_in_meters_and_feet(self):
+        mask = np.zeros((8, 8), dtype=np.uint8)
+        mask[1:7, 1:7] = 1
+        mask[0, 3:5] = 1
+        self.model.predict.return_value = [prediction([mask], [0], [0.8])]
+        measurements = []
+        for crs in (31981, 2263):
+            reference = osr.SpatialReference()
+            reference.ImportFromEPSG(crs)
+            meters_per_unit = reference.GetLinearUnits()
+            pixel_size = 0.1 / meters_per_unit
+            self.tile(crs=crs, transform=(100, pixel_size, 0, 200, 0, -pixel_size))
+            output = self.root / f"simplified-{crs}.gpkg"
+            exportar_geopackage(self.model, self.tiles, output)
+            with ogr.Open(str(output)) as data:
+                feature = data.GetLayerByName("predicoes").GetNextFeature()
+                geometry = feature.GetGeometryRef()
+                self.assertEqual(geometry.GetGeometryType(), ogr.wkbMultiPolygon)
+                self.assertEqual(geometry.GetGeometryCount(), 1)
+                ring = geometry.GetGeometryRef(0).GetGeometryRef(0)
+                self.assertLess(ring.GetPointCount(), 9)
+                self.assertTrue(geometry.IsValid())
+                measurements.append((ring.GetPointCount(), geometry.GetArea() * meters_per_unit ** 2))
+        self.assertEqual(measurements[0][0], measurements[1][0])
+        self.assertAlmostEqual(measurements[0][1], measurements[1][1])
+
+    def test_overlapping_predictions_keep_their_attributes(self):
+        self.tile()
+        first = np.zeros((8, 8), dtype=np.uint8)
+        second = np.zeros((8, 8), dtype=np.uint8)
+        first[1:5, 1:5] = 1
+        second[3:7, 3:7] = 1
+        self.model.predict.return_value = [prediction([first, second], [0, 1], [0.7, 0.9])]
+        self.export()
+        with ogr.Open(str(self.output)) as data:
+            layer = data.GetLayerByName("predicoes")
+            self.assertEqual(layer.GetFeatureCount(), 2)
+            features = list(layer)
+            self.assertEqual([feature.GetField("classe") for feature in features], [0, 1])
+            self.assertEqual([feature.GetField("confianca") for feature in features], [0.7, 0.9])
+            self.assertEqual([feature.GetField("tile") for feature in features], ["tile_y000000_x000000"] * 2)
+            self.assertTrue(features[0].GetGeometryRef().Intersects(features[1].GetGeometryRef()))
 
     def test_existing_output_is_untouched(self):
         self.tile()

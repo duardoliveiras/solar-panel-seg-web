@@ -26,6 +26,12 @@ def exportar_geopackage(modelo, pasta_tiles, arquivo_saida, *, conf=0.25, imgsz=
         if referencia is None:
             raise ValueError(f"TIFF sem CRS: {imagens[0]}")
         referencia = referencia.Clone()
+    if not referencia.IsProjected():
+        raise ValueError("A simplificação de 0,3 m exige um CRS projetado. Reprojete o GeoTIFF antes de enviar.")
+    metros_por_unidade = referencia.GetLinearUnits()
+    if not np.isfinite(metros_por_unidade) or metros_por_unidade <= 0:
+        raise ValueError("O CRS precisa de uma unidade linear válida para simplificar em metros.")
+    tolerancia = 0.3 / metros_por_unidade
 
     arquivo_saida.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=arquivo_saida.parent) as temporaria:
@@ -79,7 +85,9 @@ def exportar_geopackage(modelo, pasta_tiles, arquivo_saida, *, conf=0.25, imgsz=
                             gdal.Polygonize(banda, banda, partes, -1, [])
                             geometria = ogr.Geometry(ogr.wkbMultiPolygon)
                             for parte in partes:
-                                geometria.AddGeometry(parte.GetGeometryRef())
+                                poligono = ogr.Geometry(ogr.wkbPolygon)
+                                poligono.AddGeometry(parte.GetGeometryRef().GetGeometryRef(0))
+                                geometria.AddGeometry(poligono)
                             partes = None
                         banda = None
 
@@ -87,6 +95,10 @@ def exportar_geopackage(modelo, pasta_tiles, arquivo_saida, *, conf=0.25, imgsz=
                         continue
                     if not geometria.IsValid():
                         raise ValueError(f"Geometria inválida: {caminho}")
+                    geometria = geometria.SimplifyPreserveTopology(tolerancia)
+                    if geometria is None or geometria.IsEmpty() or not geometria.IsValid():
+                        raise ValueError(f"Não foi possível simplificar a geometria: {caminho}")
+                    geometria = ogr.ForceToMultiPolygon(geometria)
                     feicao = ogr.Feature(camada.GetLayerDefn())
                     feicao.SetField("tile", caminho.stem)
                     feicao.SetField("classe", int(classe))

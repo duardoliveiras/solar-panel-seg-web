@@ -52,7 +52,9 @@ arquivo_gpkg = exportar_geopackage(
 )
 ```
 
-Usa caminhos TIFF diretamente, como no notebook de referência, e `retina_masks=True` ([API Ultralytics](https://docs.ultralytics.com/modes/predict/)). A camada `predicoes` tem MultiPolygon, `tile`, `classe` e `confianca`, no CRS dos tiles. Preserva buracos e partes separadas de cada instância, sem unir objetos entre tiles. Sem detecções, gera a camada vazia. Todos os TIFFs precisam de transformação espacial e do mesmo CRS.
+Usa caminhos TIFF diretamente, como no notebook de referência, e `retina_masks=True` ([API Ultralytics](https://docs.ultralytics.com/modes/predict/)). A camada `predicoes` tem MultiPolygon, `tile`, `classe` e `confianca`, no CRS dos tiles. Remove todos os buracos e simplifica cada instância com Douglas–Peucker de 0,3 m, preservando topologia e atributos. Mantém partes e instâncias separadas, inclusive sobrepostas; não aplica dissolve ou multipart-to-singlepart. Sem detecções, gera a camada vazia.
+
+Exige CRS projetado, com transformação espacial e o mesmo CRS em todos os TIFFs. A tolerância é convertida de metros para a unidade do CRS; CRS em graus é recusado, sem reprojeção automática. Geometria inválida interrompe a exportação. Resultados já salvos não são alterados: faça um novo upload para gerar um GeoPackage com esse pós-processamento.
 
 A saída é publicada por hard link de um temporário no mesmo diretório, somente ao concluir; não sobrescreve arquivos. Em falha, o temporário é removido. A função isolada recebe o modelo já carregado; a interface web usa `models/best.pt`. Validação com checkpoint real e correspondência das cores ainda pendentes.
 

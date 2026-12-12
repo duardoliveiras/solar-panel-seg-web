@@ -7,6 +7,7 @@ from flask import Flask, abort, render_template, request, send_file
 from osgeo import gdal
 from werkzeug.exceptions import RequestEntityTooLarge
 
+from mapa import preparar_mapa
 from segmentacao import exportar_geopackage
 
 
@@ -155,6 +156,28 @@ def download(execution_id):
 @app.errorhandler(413)
 def too_large(error):
     return render_template("index.html", error="O arquivo excede o limite de 100 MB."), 413
+
+
+@app.get("/mapa/<uuid:execution_id>")
+def mapa(execution_id):
+    folder = Path(app.config["UPLOAD_ROOT"]) / execution_id.hex
+    if not (folder / "input.tif").is_file() or not (folder / "predicoes.gpkg").is_file():
+        abort(404, description="Resultado ainda não disponível.")
+    try:
+        preparar_mapa(folder)
+    except Exception:
+        app.logger.exception("Falha ao preparar mapa")
+        return render_template("mapa.html", execution_id=execution_id, error="Não foi possível abrir o mapa."), 500
+    return render_template("mapa.html", execution_id=execution_id)
+
+
+@app.get("/mapa/<uuid:execution_id>/<any(raster.png,dados.json):filename>")
+def mapa_arquivo(execution_id, filename):
+    folder = Path(app.config["UPLOAD_ROOT"]) / execution_id.hex
+    path = folder / "mapa" / filename
+    if not (folder / "input.tif").is_file() or not (folder / "predicoes.gpkg").is_file() or not path.is_file():
+        abort(404, description="Mapa ainda não disponível.")
+    return send_file(path)
 
 
 if __name__ == "__main__":

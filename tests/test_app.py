@@ -120,6 +120,7 @@ class UploadTests(unittest.TestCase):
         response = self.post(source.read_bytes())
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"baixar geopackage", response.data)
+        self.assertIn(b"visualizar no mapa", response.data)
         files = list(self.uploads.glob("*/tiles/*.tif"))
         self.assertEqual(len(files), 4)
         for x, y, value in windows:
@@ -329,6 +330,49 @@ class UploadTests(unittest.TestCase):
             self.assertIs(carregar_modelo(), model)
         self.assertEqual(constructor.call_count, 2)
         constructor.assert_called_with(str(path))
+
+    def test_map_page_and_assets_with_empty_predictions(self):
+        self.assertNotIn(b"visualizar no mapa", self.client.get("/").data)
+        self.assertEqual(self.post(self.raster()).status_code, 200)
+        execution_id = UUID(next(self.uploads.iterdir()).name)
+        response = self.client.get(f"/mapa/{execution_id}")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"leaflet/leaflet.js", response.data)
+        self.assertIn(b'L.geoJSON', response.data)
+        with self.client.get(f"/mapa/{execution_id}/raster.png") as image:
+            self.assertEqual(image.status_code, 200)
+            self.assertEqual(image.mimetype, "image/png")
+            self.assertTrue(image.data.startswith(b"\x89PNG"))
+        with self.client.get(f"/mapa/{execution_id}/dados.json") as data:
+            self.assertEqual(data.status_code, 200)
+            self.assertEqual(data.json["predictions"]["features"], [])
+            self.assertEqual(len(data.json["bounds"]), 2)
+        for asset in ["leaflet.css", "leaflet.js", "images/layers.png", "images/layers-2x.png"]:
+            with self.client.get(f"/static/vendor/leaflet/{asset}") as response:
+                self.assertEqual(response.status_code, 200)
+
+    def test_map_requires_complete_result_and_isolates_assets(self):
+        self.assertEqual(self.post(self.raster()).status_code, 200)
+        completed = UUID(next(self.uploads.iterdir()).name)
+        incomplete = self.upload_for_export()
+        self.assertEqual(self.client.get(f"/mapa/{completed}").status_code, 200)
+        for execution_id in [incomplete, uuid4(), "invalid", "..%2F..%2Fmodels"]:
+            with self.subTest(execution_id=execution_id):
+                for suffix in ["", "/raster.png", "/dados.json"]:
+                    self.assertEqual(self.client.get(f"/mapa/{execution_id}{suffix}").status_code, 404)
+        self.assertFalse((self.uploads / incomplete.hex / "mapa").exists())
+        for suffix in ["/input.tif", "/predicoes.gpkg", "/..%2Finput.tif"]:
+            self.assertEqual(self.client.get(f"/mapa/{completed}{suffix}").status_code, 404)
+
+    def test_map_failure_keeps_download_available(self):
+        self.assertEqual(self.post(self.raster()).status_code, 200)
+        execution_id = UUID(next(self.uploads.iterdir()).name)
+        with patch("app.preparar_mapa", side_effect=RuntimeError("preview failed")), self.assertLogs(app.logger, level="ERROR"):
+            response = self.client.get(f"/mapa/{execution_id}")
+        self.assertEqual(response.status_code, 500)
+        self.assertIn("Não foi possível abrir o mapa".encode(), response.data)
+        with self.client.get(f"/download/{execution_id}") as download:
+            self.assertEqual(download.status_code, 200)
 
 
 if __name__ == "__main__":

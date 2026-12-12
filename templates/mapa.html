@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>mapa: segmentação de placas solares</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap.min.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='vendor/leaflet/leaflet.css') }}">
+</head>
+<body>
+  <nav class="navbar navbar-default">
+    <div class="container text-center">
+      <p class="navbar-text" style="float: none">segmentação de placas solares</p>
+    </div>
+  </nav>
+  <main class="container-fluid">
+    <p>
+      <a class="btn btn-default" href="{{ url_for('index') }}">voltar</a>
+      <a class="btn btn-success" href="{{ url_for('download', execution_id=execution_id) }}">baixar geopackage</a>
+    </p>
+    <div id="map-error" class="alert alert-danger" role="alert" {% if not error %}hidden{% endif %}>{{ error or '' }}</div>
+    {% if not error %}
+    <div id="map" style="height: 75vh; min-height: 320px" role="region" aria-label="Mapa do raster e das predições"></div>
+    <script src="{{ url_for('static', filename='vendor/leaflet/leaflet.js') }}"></script>
+    <script>
+      const showError = () => {
+        const message = document.getElementById('map-error');
+        message.textContent = 'Não foi possível carregar o mapa.';
+        message.hidden = false;
+      };
+      fetch({{ url_for('mapa_arquivo', execution_id=execution_id, filename='dados.json') | tojson }})
+        .then(response => {
+          if (!response.ok) throw new Error('mapa indisponível');
+          return response.json();
+        })
+        .then(data => {
+          const map = L.map('map', { maxZoom: 24 }).fitBounds(data.bounds);
+          const raster = L.imageOverlay(
+            {{ url_for('mapa_arquivo', execution_id=execution_id, filename='raster.png') | tojson }},
+            data.bounds, { alt: 'Raster enviado' }
+          ).on('error', showError).addTo(map);
+          const predictions = L.geoJSON(data.predictions, {
+            style: { color: '#ff7800', weight: 2, fillOpacity: 0.15 }
+          }).addTo(map);
+          L.control.layers(null, { raster, 'predições': predictions }).addTo(map);
+        })
+        .catch(showError);
+    </script>
+    {% endif %}
+  </main>
+</body>
+</html>

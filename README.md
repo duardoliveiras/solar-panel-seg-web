@@ -34,7 +34,7 @@ Repetir a exportação reutiliza o resultado pronto daquela execução. Falhas m
 - Grade desde o pixel (0, 0), sem sobreposição. Bordas incompletas à direita e abaixo são descartadas e informadas na página. Somente a área coberta pelos tiles é lida; não há garantia de integridade das bordas descartadas.
 - Original em `instance/uploads/<uuid>/input.tif`; tiles em `tiles/tile_y<linha>_x<coluna>.tif` na mesma pasta, com deslocamentos em pixels no nome e georreferenciamento próprio. Sem limpeza automática: original, tiles e GeoPackage ocupam disco. Falhas no upload/recorte removem a execução; falhas na exportação preservam os tiles para tentar novamente. Falhas de disco/limpeza aparecem no log.
 - TIFFs são entregues diretamente ao Ultralytics, como no notebook, sem conversão manual de cores/tipo. A compatibilidade e as cores precisam ser conferidas com o checkpoint real; o recorte aceitar um TIFF não garante que o modelo o suporte.
-- Sem visualização de mapa.
+- **visualizar no mapa**, ao lado do download, abre o raster com as predições no Leaflet, com zoom e controle das camadas. Prévia PNG em EPSG:3857, limitada a 2048 pixels no maior lado, e GeoJSON em WGS84 gerados sob demanda e reutilizados na pasta `mapa/` da execução. Prévia reduzida perde detalhe ao ampliar. Requer raster de 8 bits com 1, 3 ou 4 bandas, sem normalização automática. Original e GeoPackage não são alterados.
 
 ## Exportar predições
 
@@ -52,10 +52,12 @@ arquivo_gpkg = exportar_geopackage(
 )
 ```
 
-Usa caminhos TIFF diretamente, como no notebook de referência, e `retina_masks=True` ([API Ultralytics](https://docs.ultralytics.com/modes/predict/)). A camada `predicoes` tem MultiPolygon, `tile`, `classe` e `confianca`, no CRS dos tiles. Remove todos os buracos e simplifica cada instância com Douglas–Peucker de 0,3 m, preservando topologia e atributos. Mantém partes e instâncias separadas, inclusive sobrepostas; não aplica dissolve ou multipart-to-singlepart. Sem detecções, gera a camada vazia.
+Usa caminhos TIFF diretamente, como no notebook de referência, e `retina_masks=True` ([API Ultralytics](https://docs.ultralytics.com/modes/predict/)). A camada `predicoes` tem MultiPolygon, `tile`, `classe` e `confianca`, no CRS dos tiles. Remove todos os buracos e simplifica cada instância com Douglas-Peucker de 0,3 m, preservando topologia e atributos. Mantém partes e instâncias separadas, inclusive sobrepostas; não aplica dissolve ou multipart-to-singlepart. Sem detecções, gera a camada vazia.
 
 Exige CRS projetado, com transformação espacial e o mesmo CRS em todos os TIFFs. A tolerância é convertida de metros para a unidade do CRS; CRS em graus é recusado, sem reprojeção automática. Geometria inválida interrompe a exportação. Resultados já salvos não são alterados: faça um novo upload para gerar um GeoPackage com esse pós-processamento.
 
 A saída é publicada por hard link de um temporário no mesmo diretório, somente ao concluir; não sobrescreve arquivos. Em falha, o temporário é removido. A função isolada recebe o modelo já carregado; a interface web usa `models/best.pt`. Validação com checkpoint real e correspondência das cores ainda pendentes.
 
 CSS do [Bootstrap 3.4.1](https://getbootstrap.com/docs/3.4/getting-started/) incluído localmente em `static/vendor/`; sem JavaScript do Bootstrap ou dependência de CDN em execução.
+
+[Leaflet 1.9.4](https://leafletjs.com/reference-1.9.4.html) incluído em `static/vendor/leaflet/`, sem mapa-base externo ou envio dos arquivos a terceiros.

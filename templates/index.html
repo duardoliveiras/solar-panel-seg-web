@@ -41,6 +41,7 @@
             {% endif %}
             {% if download_ready %}
             <a class="btn btn-success" href="{{ url_for('download', execution_id=execution_id) }}">baixar geopackage</a>
+            <a class="btn btn-default" href="{{ url_for('mapa', execution_id=execution_id) }}">visualizar no mapa</a>
             {% else %}
             <form method="post" action="{{ url_for('exportar', execution_id=execution_id) }}">
               <button type="submit" class="btn btn-primary">tentar novamente</button>
@@ -57,7 +58,7 @@
     const preview = document.getElementById('file-preview');
     input.addEventListener('change', () => {
       const file = input.files[0];
-      preview.textContent = file ? `${file.name} — ${(file.size / 1000000).toLocaleString('pt-BR', { maximumFractionDigits: 2 })} MB (${file.size.toLocaleString('pt-BR')} bytes)` : '';
+      preview.textContent = file ? `${file.name}: ${(file.size / 1000000).toLocaleString('pt-BR', { maximumFractionDigits: 2 })} MB (${file.size.toLocaleString('pt-BR')} bytes)` : '';
       input.setCustomValidity(file && file.size > 100000000 ? 'O arquivo excede o limite de 100 MB.' : '');
     });
   </script>

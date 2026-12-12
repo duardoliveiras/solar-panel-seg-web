@@ -3,58 +3,52 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Segmentação de placas solares</title>
+  <title>segmentação de placas solares</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap.min.css') }}">
 </head>
 <body>
   <nav class="navbar navbar-default">
-    <div class="container">
-      <span class="navbar-brand">Segmentação de placas solares</span>
+    <div class="container text-center">
+      <p class="navbar-text" style="float: none">segmentação de placas solares</p>
     </div>
   </nav>
   <main class="container">
     <div class="row">
       <div class="col-md-8 col-md-offset-2">
-        <div class="page-header"><h1>Enviar GeoTIFF</h1></div>
-        {% if error %}
-        <div class="alert alert-danger" role="alert">{{ error }}</div>
-        {% endif %}
-        {% if success %}
-        <div class="alert alert-success" role="status">{{ success }}</div>
-        {% if discarded_x or discarded_y %}
-        <div class="alert alert-warning" role="status">Bordas sem análise: {{ discarded_x }} coluna(s) à direita e {{ discarded_y }} linha(s) abaixo foram descartadas.</div>
-        {% endif %}
-        {% endif %}
+        <div class="panel panel-default">
+          <div class="panel-heading">upload do raster</div>
+          <div class="panel-body">
+            {% if error and not execution_id %}
+            <div class="alert alert-danger" role="alert">{{ error }}</div>
+            {% endif %}
+            <form method="post" action="{{ url_for('index') }}" enctype="multipart/form-data">
+              <div class="form-group">
+                <label for="file">Selecione um GeoTIFF</label>
+                <input type="file" id="file" name="file" accept=".tif,.tiff" required aria-describedby="file-help file-preview">
+                <p id="file-help" class="help-block">.tif ou .tiff, até 100 MB.</p>
+                <p id="file-preview" aria-live="polite"></p>
+              </div>
+              <button type="submit" class="btn btn-primary">realizar predição</button>
+            </form>
+          </div>
+        </div>
         {% if execution_id %}
         <div class="panel panel-default">
-          <div class="panel-heading">Tiles recortados</div>
+          <div class="panel-heading">resultados</div>
           <div class="panel-body">
+            {% if error %}
+            <div class="alert alert-danger" role="alert">{{ error }}</div>
+            {% endif %}
             {% if download_ready %}
-            <a class="btn btn-success" href="{{ url_for('download', execution_id=execution_id) }}">Baixar GeoPackage</a>
+            <a class="btn btn-success" href="{{ url_for('download', execution_id=execution_id) }}">baixar geopackage</a>
             {% else %}
             <form method="post" action="{{ url_for('exportar', execution_id=execution_id) }}">
-              <p>Processar os tiles desta execução em CPU. Aguarde a conclusão para baixar o resultado.</p>
-              <button type="submit" class="btn btn-success">Exportar GeoPackage</button>
+              <button type="submit" class="btn btn-primary">tentar novamente</button>
             </form>
             {% endif %}
           </div>
         </div>
         {% endif %}
-        <div class="panel panel-default">
-          <div class="panel-heading">Upload do raster</div>
-          <div class="panel-body">
-            <form method="post" action="{{ url_for('index') }}" enctype="multipart/form-data">
-              <div class="form-group">
-                <label for="file">Arquivo GeoTIFF</label>
-                <input type="file" id="file" name="file" accept=".tif,.tiff" required aria-describedby="file-help file-preview">
-                <p id="file-help" class="help-block">Até 100 MB, com CRS e transformação espacial, orientação norte e sem rotação. Mínimo de 512 × 512 pixels. Bordas incompletas serão descartadas.</p>
-                <p id="file-preview" aria-live="polite"></p>
-              </div>
-              <button type="submit" class="btn btn-primary">Enviar e recortar</button>
-            </form>
-          </div>
-        </div>
-        <p class="text-muted">O original, os tiles e o GeoPackage ficam salvos no servidor, sem limpeza automática.</p>
       </div>
     </div>
   </main>

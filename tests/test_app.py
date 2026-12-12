@@ -1,5 +1,4 @@
 import io
-import re
 import shutil
 import struct
 import tempfile
@@ -12,7 +11,7 @@ from uuid import UUID, uuid4
 from osgeo import gdal, ogr, osr
 from werkzeug.datastructures import FileStorage
 
-from app import app, carregar_modelo
+from app import app, carregar_modelo, tile_raster
 
 
 class UploadTests(unittest.TestCase):
@@ -27,6 +26,11 @@ class UploadTests(unittest.TestCase):
         self.client = app.test_client()
         carregar_modelo.cache_clear()
         self.addCleanup(carregar_modelo.cache_clear)
+        self.model = Mock(task="segment")
+        self.model.predict.return_value = [SimpleNamespace(masks=None, boxes=None)]
+        model_patch = patch("app.carregar_modelo", return_value=self.model)
+        model_patch.start()
+        self.addCleanup(model_patch.stop)
 
     def raster(
         self, *, crs=True, transform=True, driver="GTiff", width=512, height=512,
@@ -55,11 +59,14 @@ class UploadTests(unittest.TestCase):
         self.assertFalse(self.uploads.exists() and any(self.uploads.iterdir()))
 
     def upload_for_export(self, **kwargs):
-        response = self.post(self.raster(**kwargs))
-        self.assertEqual(response.status_code, 200)
-        match = re.search(rb'action="/exportar/([a-f0-9-]{36})"', response.data)
-        self.assertIsNotNone(match)
-        return UUID(match.group(1).decode())
+        execution_id = uuid4()
+        folder = self.uploads / execution_id.hex
+        folder.mkdir(parents=True)
+        path = folder / "input.tif"
+        path.write_bytes(self.raster(**kwargs))
+        with gdal.Open(str(path)) as raster:
+            tile_raster(raster, folder / "tiles")
+        return execution_id
 
     def test_page_and_local_css(self):
         page = self.client.get("/")
@@ -74,7 +81,7 @@ class UploadTests(unittest.TestCase):
         for _ in range(2):
             response = self.post(content, "../../outside.TIFF")
             self.assertEqual(response.status_code, 200)
-            self.assertIn("validado e salvo".encode(), response.data)
+            self.assertIn(b"baixar geopackage", response.data)
         files = list(self.uploads.glob("*/input.tif"))
         self.assertEqual(len(files), 2)
         self.assertFalse((self.root / "outside.TIFF").exists())
@@ -112,8 +119,7 @@ class UploadTests(unittest.TestCase):
 
         response = self.post(source.read_bytes())
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b"4 tile(s)", response.data)
-        self.assertIn("1 coluna(s) à direita e 2 linha(s) abaixo".encode(), response.data)
+        self.assertIn(b"baixar geopackage", response.data)
         files = list(self.uploads.glob("*/tiles/*.tif"))
         self.assertEqual(len(files), 4)
         for x, y, value in windows:
@@ -205,23 +211,27 @@ class UploadTests(unittest.TestCase):
         with patch.object(FileStorage, "save", fail_save), self.assertLogs(app.logger, level="ERROR"):
             response = self.post(b"placeholder")
         self.assertEqual(response.status_code, 500)
-        self.assertIn("Não foi possível salvar".encode(), response.data)
+        self.assertIn("Não foi possível enviar".encode(), response.data)
         self.assert_no_uploads()
 
     def test_export_button_download_and_repeated_click(self):
-        self.assertNotIn(b"Exportar GeoPackage", self.client.get("/").data)
-        execution_id = self.upload_for_export()
-        self.assertEqual(self.client.get(f"/download/{execution_id}").status_code, 404)
-        model = Mock(task="segment")
-        model.predict.return_value = [SimpleNamespace(masks=None, boxes=None)]
-        with patch("app.carregar_modelo", return_value=model) as load:
-            for _ in range(2):
-                response = self.client.post(f"/exportar/{execution_id}")
-                self.assertEqual(response.status_code, 200)
-                self.assertIn(b"Baixar GeoPackage", response.data)
-                self.assertIn(b'action="/"', response.data)
-            load.assert_called_once()
-        model.predict.assert_called_once()
+        page = self.client.get("/").data
+        self.assertNotIn(b"resultados", page)
+        self.assertIn("realizar predição".encode(), page)
+        response = self.post(self.raster())
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"baixar geopackage", response.data)
+        self.assertLess(response.data.index(b"upload do raster"), response.data.index(b"resultados"))
+        self.assertNotIn(b"Enviar GeoTIFF", response.data)
+        self.assertNotIn(b"sem limpeza", response.data)
+        execution_id = next(self.uploads.iterdir()).name
+        execution_id = UUID(execution_id)
+        for _ in range(2):
+            response = self.client.post(f"/exportar/{execution_id}")
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(b"baixar geopackage", response.data)
+            self.assertIn(b'action="/"', response.data)
+        self.model.predict.assert_called_once()
         with self.client.get(f"/download/{execution_id}") as response:
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.mimetype, "application/geopackage+sqlite3")
@@ -248,11 +258,11 @@ class UploadTests(unittest.TestCase):
 
     def test_missing_checkpoint_preserves_tiles_and_retry_button(self):
         execution_id = self.upload_for_export()
-        with patch.object(app, "root_path", str(self.root)):
+        with patch.object(app, "root_path", str(self.root)), patch("app.carregar_modelo", carregar_modelo), self.assertLogs(app.logger, level="ERROR"):
             response = self.client.post(f"/exportar/{execution_id}")
         self.assertEqual(response.status_code, 503)
-        self.assertIn(b"Pesos ausentes", response.data)
-        self.assertIn(b"Exportar GeoPackage", response.data)
+        self.assertIn("Modelo indisponível".encode(), response.data)
+        self.assertIn(b"tentar novamente", response.data)
         self.assertIn(b'action="/"', response.data)
         self.assertTrue((self.uploads / execution_id.hex / "input.tif").is_file())
         self.assertEqual(len(list((self.uploads / execution_id.hex / "tiles").glob("*.tif"))), 1)
@@ -261,29 +271,29 @@ class UploadTests(unittest.TestCase):
     def test_missing_dependency_and_incompatible_weights(self):
         execution_id = self.upload_for_export()
         for failure, status, message in [
-            (ModuleNotFoundError("ultralytics"), 503, "Dependências do modelo indisponíveis"),
-            (ValueError("models/best.pt deve ser um modelo de segmentação."), 500, "modelo de segmentação"),
+            (ModuleNotFoundError("ultralytics"), 503, "Modelo indisponível"),
+            (ValueError("models/best.pt deve ser um modelo de segmentação."), 500, "Não foi possível realizar a predição"),
         ]:
             with self.subTest(failure=failure):
                 with patch("app.carregar_modelo", side_effect=failure), self.assertLogs(app.logger, level="ERROR"):
                     response = self.client.post(f"/exportar/{execution_id}")
                 self.assertEqual(response.status_code, status)
                 self.assertIn(message.encode(), response.data)
-                self.assertIn(b"Exportar GeoPackage", response.data)
-                self.assertNotIn(b"Baixar GeoPackage", response.data)
+                self.assertIn(b"tentar novamente", response.data)
+                self.assertNotIn(b"baixar geopackage", response.data)
                 self.assertEqual(self.client.get(f"/download/{execution_id}").status_code, 404)
 
     def test_inference_failure_preserves_tiles_and_allows_retry(self):
-        execution_id = self.upload_for_export(width=1024)
-        folder = self.uploads / execution_id.hex
         model = Mock(task="segment")
         empty = SimpleNamespace(masks=None, boxes=None)
         model.predict.side_effect = [[empty], RuntimeError("inference failed")]
         with patch("app.carregar_modelo", return_value=model):
             with self.assertLogs(app.logger, level="ERROR"):
-                response = self.client.post(f"/exportar/{execution_id}")
+                response = self.post(self.raster(width=1024))
+            folder = next(self.uploads.iterdir())
+            execution_id = UUID(folder.name)
             self.assertEqual(response.status_code, 500)
-            self.assertIn(b"Exportar GeoPackage", response.data)
+            self.assertIn(b"tentar novamente", response.data)
             self.assertEqual({path.name for path in folder.iterdir()}, {"input.tif", "tiles"})
             self.assertEqual(len(list((folder / "tiles").glob("*.tif"))), 2)
             self.assertEqual(self.client.get(f"/download/{execution_id}").status_code, 404)

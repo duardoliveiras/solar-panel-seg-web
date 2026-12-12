@@ -16,7 +16,7 @@ sudo apt install python3-venv python3-gdal
 
 Abra http://127.0.0.1:5000. Execução local, síncrona, sem threads, debug ou múltiplos processos.
 
-Coloque o checkpoint treinado em `models/best.pt`. Após enviar e recortar o TIFF, clique em **Exportar GeoPackage**; ao concluir, clique em **Baixar GeoPackage**. Usa CPU, confiança 0.25 e imgsz 512. O modelo é carregado no primeiro clique e reutilizado; reinicie o servidor se substituir os pesos. Sem fallback para pesos genéricos.
+Coloque o checkpoint treinado em `models/best.pt`. Selecione o TIFF e clique em **realizar predição** para enviar, recortar e exportar. Ao concluir, o card **resultados** oferece **baixar geopackage**; em falha de inferência, **tentar novamente** reutiliza os tiles. Usa CPU, confiança 0.25 e imgsz 512. O modelo é carregado no primeiro uso e reutilizado; reinicie o servidor se substituir os pesos. Sem fallback para pesos genéricos.
 
 Repetir a exportação reutiliza o resultado pronto daquela execução. Falhas mantêm original e tiles para tentar novamente, sem liberar download incompleto. Inferência bloqueia a requisição até terminar. Ultralytics fixado na mesma versão encontrada no ambiente do dataset-builder.
 

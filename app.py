@@ -85,26 +85,18 @@ def index():
         ) as raster:
             if not raster.GetSpatialRef() or raster.GetGeoTransform(can_return_null=True) is None:
                 raise ValueError("O GeoTIFF precisa de CRS e transformação espacial.")
-            count = tile_raster(raster, folder / "tiles")
-            discarded_x = raster.RasterXSize % TILE_SIZE
-            discarded_y = raster.RasterYSize % TILE_SIZE
+            tile_raster(raster, folder / "tiles")
 
         saved = True
-        return render_template(
-            "index.html",
-            success=f"GeoTIFF validado e salvo. {count} tile(s) de 512 × 512 gerado(s).",
-            discarded_x=discarded_x,
-            discarded_y=discarded_y,
-            execution_id=execution_id,
-        )
+        return exportar(execution_id)
     except ValueError as exc:
         error = str(exc)
     except RuntimeError:
         app.logger.exception("Falha ao ler ou recortar GeoTIFF")
-        error = "Não foi possível ler ou recortar o GeoTIFF. Verifique o arquivo e o espaço em disco."
+        error = "Não foi possível ler ou recortar o GeoTIFF. Verifique o arquivo."
     except OSError:
         app.logger.exception("Falha ao armazenar upload")
-        error = "Não foi possível salvar o arquivo. Verifique o espaço e as permissões do disco."
+        error = "Não foi possível enviar o arquivo. Tente novamente."
         status = 500
     finally:
         if folder is not None and folder.exists() and not saved:
@@ -131,21 +123,21 @@ def exportar(execution_id):
             )
         return render_template(
             "index.html", execution_id=execution_id, download_ready=True,
-            success="GeoPackage pronto para download.",
         )
-    except FileNotFoundError as exc:
-        error = str(exc)
+    except FileNotFoundError:
+        app.logger.exception("Pesos ou arquivos da inferência ausentes")
+        error = "Modelo indisponível. Tente novamente mais tarde."
         status = 503
     except ImportError:
         app.logger.exception("Dependências de inferência indisponíveis")
-        error = "Dependências do modelo indisponíveis. Instale os pacotes conforme o README e tente novamente."
+        error = "Modelo indisponível. Tente novamente mais tarde."
         status = 503
-    except ValueError as exc:
+    except ValueError:
         app.logger.exception("Modelo ou tiles incompatíveis")
-        error = str(exc)
+        error = "Não foi possível realizar a predição deste arquivo."
     except Exception:
         app.logger.exception("Falha ao carregar modelo ou exportar GeoPackage")
-        error = "Não foi possível exportar. Verifique a compatibilidade de models/best.pt, os tiles e o espaço em disco."
+        error = "Não foi possível realizar a predição. Tente novamente."
     return render_template("index.html", execution_id=execution_id, error=error), status
 
 

@@ -1,3 +1,11 @@
 .venv/
 __pycache__/
 instance/
+
+*/**/*.tif
+data/labels/*.txt
+
+treino/data/dataset/*
+!treino/data/dataset/.gitkeep
+
+.vibe-wise/*

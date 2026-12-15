@@ -1,0 +1,8 @@
+.git/
+.venv/
+.vibe-wise/
+__pycache__/
+*.pyc
+instance/
+tests/
+treino/
